@@ -14,7 +14,7 @@ io.on('connection',s=>{
  s.on('create',safe(d=>{if(room)throw Error('Already in room');let code;do{code=randomBytes(3).toString('hex').toUpperCase()}while(rooms.has(code));const p=make(d.name);const r={code,host:p.id,decks:Math.min(4,Math.max(1,Math.floor(Number(d.decks)||1))),capacity:Math.min(8,Math.max(2,Math.floor(Number(d.capacity)||8))),phase:'lobby',players:[p],seq:0};rooms.set(code,r);attach(r,p)}));
  s.on('join',safe(d=>{if(room)throw Error('Already in room');const r=rooms.get(String(d.code).toUpperCase());if(!r)throw Error('Room not found');const old=r.players.find(p=>p.token===d.token);if(old){if(old.online)throw Error('Seat already connected');attach(r,old);return}if(r.phase!=='lobby'||r.players.length>=r.capacity)throw Error('Room unavailable');const p=make(d.name);r.players.push(p);attach(r,p)}));
  s.on('start',safe(()=>{if(!room||player.id!==room.host||room.phase==='play')throw Error('Host only');if(room.players.some(p=>!p.online))throw Error('Wait for all players');room.reveal=null;start(room);broadcast(room)}));
- s.on('act',safe(d=>{if(!room)throw Error('Join a room');if(room.players.some(p=>!p.online))throw Error('Waiting for reconnect');act(room,player.id,d.type,d.ids);broadcast(room)}));
+ s.on('act',safe(d=>{if(!room)throw Error('Join a room');if(room.players.some(p=>!p.online))throw Error('Waiting for reconnect');act(room,player.id,d.type,d.ids,d.claim);broadcast(room)}));
  s.on('disconnect',()=>{if(!room||player.socket!==s.id)return;player.online=false;const r=room;broadcast(r);setTimeout(()=>{if(r.players.every(p=>!p.online))rooms.delete(r.code)},600000).unref()});
 });
 server.listen(process.env.PORT||3000,'0.0.0.0');
