@@ -1,0 +1,33 @@
+import * as T from '/three/three.module.js';
+const $=id=>document.getElementById(id),socket=io();let state,identity,selected=new Set(),lastSeq=-1,avatars=[],pile=[],flight=[];
+const scene=new T.Scene();scene.background=new T.Color(0x101717);scene.fog=new T.FogExp2(0x101717,.035);
+const camera=new T.PerspectiveCamera(45,innerWidth/innerHeight,.1,100);camera.position.set(0,8,11);camera.lookAt(0,1,0);
+const renderer=new T.WebGLRenderer({canvas:$('scene'),antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.toneMapping=T.ACESFilmicToneMapping;
+const mat=(color,roughness=.6,metalness=0)=>new T.MeshStandardMaterial({color,roughness,metalness});
+const wood=mat(0x422719),gold=mat(0xb69352,.28,.7),felt=mat(0x103f35,.95),black=mat(0x171b1c),skin=mat(0xc49372),white=mat(0xf5ebd5),back=mat(0x243d35);
+function mesh(geo,m,x,y,z,parent=scene){const o=new T.Mesh(geo,m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o}
+scene.add(new T.HemisphereLight(0xffe4c0,0x263a40,2));const light=new T.SpotLight(0xffd6a0,110,30,.7,.55,1.2);light.position.set(0,10,2);light.castShadow=true;light.shadow.mapSize.set(1024,1024);scene.add(light,light.target);
+mesh(new T.PlaneGeometry(70,70),mat(0x26201d),0,-.05,0).rotation.x=-Math.PI/2;
+mesh(new T.CylinderGeometry(3.65,3.65,.3,96),wood,0,1.2,0);mesh(new T.CylinderGeometry(3.49,3.49,.08,96),gold,0,1.39,0);mesh(new T.CylinderGeometry(3.38,3.38,.08,96),felt,0,1.45,0);mesh(new T.CylinderGeometry(.7,1,.95,32),wood,0,.5,0);
+for(let i=0;i<12;i++){let a=i*Math.PI/6;let lamp=mesh(new T.CylinderGeometry(.13,.13,2.5,12),gold,9*Math.sin(a),2,9*Math.cos(a));mesh(new T.SphereGeometry(.22,12,8),new T.MeshBasicMaterial({color:0xffcb83}),lamp.position.x,3.35,lamp.position.z)}
+function avatar(i,n){const a=i*2*Math.PI/n,g=new T.Group();g.position.set(4.45*Math.sin(a),0,4.45*Math.cos(a));g.rotation.y=a+Math.PI;scene.add(g);
+ const suit=mat([0x202938,0x45423b,0x3c2428,0x283b35][i%4]);mesh(new T.BoxGeometry(.95,.24,.95),black,0,.75,0,g);mesh(new T.BoxGeometry(1.05,1.5,.22),black,0,1.5,-.5,g);
+ const body=new T.Group();g.add(body);mesh(new T.CapsuleGeometry(.39,.52,4,12),suit,0,1.65,0,body);mesh(new T.SphereGeometry(.28,20,12),skin,0,2.36,.03,body);mesh(new T.SphereGeometry(.285,16,10,0,Math.PI*2,0,1.55),black,0,2.42,.03,body);
+ for(const side of [-1,1]){mesh(new T.SphereGeometry(.035,8,6),black,side*.105,2.39,.282,body);const arm=mesh(new T.CapsuleGeometry(.12,.55,4,10),suit,side*.48,1.58,.34,body);arm.rotation.x=-1.1;mesh(new T.SphereGeometry(.13,12,8),skin,side*.48,1.43,.7,body);mesh(new T.CapsuleGeometry(.18,.58,4,10),suit,side*.23,.78,.36,body).rotation.x=Math.PI/2}
+ return {g,body,a}}
+function card(){return mesh(new T.BoxGeometry(.38,.025,.56),back,0,1.52,0)}
+function rebuild(n){avatars.forEach(a=>scene.remove(a.g));avatars=Array.from({length:n},(_,i)=>avatar(i,n))}
+rebuild(6);
+function render(s){state=s;$('lobby').hidden=true;$('game').hidden=false;$('status').textContent='TABLE '+s.code+' • '+s.players.length+'/'+s.capacity;const ordered=[...s.players];const idx=ordered.findIndex(p=>p.id===identity.id);ordered.push(...ordered.splice(0,idx));if(avatars.length!==ordered.length)rebuild(ordered.length);
+ $('roster').replaceChildren(...ordered.map(p=>{const e=document.createElement('div');e.className='seat '+(p.id===s.turn?'active':'');e.textContent=p.name+' · '+p.count+(p.online?'':' · offline');return e}));
+ $('notice').textContent=s.winner?s.winner+' wins the table!':s.event||'Waiting for friends';$('claim').textContent=s.phase==='play'?'Claim '+s.rank+' · '+s.pile+' cards in pile':'';$('start').hidden=s.host!==identity.id||s.phase==='play';$('start').textContent=s.phase==='end'?'Rematch':'Deal cards';$('start').disabled=s.players.length<2||s.players.some(p=>!p.online);
+ selected=new Set([...selected].filter(id=>s.hand.some(c=>c.id===id)));$('hand').replaceChildren(...s.hand.map(c=>{const b=document.createElement('button');b.className='card '+('♥♦'.includes(c.s)?'red ':'')+(selected.has(c.id)?'selected':'');b.textContent=c.v+' '+c.s;b.onclick=()=>{selected.has(c.id)?selected.delete(c.id):selected.add(c.id);b.classList.toggle('selected');controls()};return b}));controls();
+ if(s.seq!==lastSeq){pile.forEach(o=>scene.remove(o));pile=[];for(let i=0;i<Math.min(s.pile,24);i++){let o=card();o.position.set(0,1.52+i*.018,0);o.rotation.y=i*.17;pile.push(o)}if(s.last&&lastSeq>=0){const a=avatars[ordered.findIndex(p=>p.id===s.last.id)];if(a){const o=card();flight.push({o,x:a.g.position.x*.7,z:a.g.position.z*.7,t:performance.now()});}}lastSeq=s.seq}
+ if(s.reveal)$('claim').textContent='Revealed: '+s.reveal.map(c=>c.v+c.s).join(' · ');
+}
+function controls(){const allowed=state?.phase==='play'&&state.turn===identity.id&&state.players.every(p=>p.online);$('play').disabled=!allowed||!selected.size;$('challenge').disabled=!allowed||!state.last}
+function send(type,data={}){socket.emit(type,data,r=>{if(r.error){$('error').textContent=r.error;$('error').style.display='block';setTimeout(()=>$('error').style.display='none',3500)}})}
+socket.on('identity',i=>{identity=i;sessionStorage.setItem('bluff-seat',JSON.stringify(i))});socket.on('state',render);socket.on('connect',()=>{const old=JSON.parse(sessionStorage.getItem('bluff-seat')||'null');if(old)send('join',old)});socket.on('disconnect',()=>{$('notice').textContent='Reconnecting…';$('play').disabled=$('challenge').disabled=true});
+$('create').onclick=()=>send('create',{name:$('name').value,capacity:$('capacity').value,decks:$('decks').value});$('join').onclick=()=>send('join',{name:$('name').value,code:$('code').value.trim()});$('code').value=new URLSearchParams(location.search).get('room')||'';$('start').onclick=()=>send('start');$('play').onclick=()=>send('act',{type:'play',ids:[...selected]});$('challenge').onclick=()=>send('act',{type:'challenge'});$('invite').onclick=async()=>{const url=new URL(location.href);url.searchParams.set('room',state.code);try{await navigator.clipboard.writeText(url.href);$('notice').textContent='Invite copied'}catch{$('notice').textContent='Room code: '+state.code}};
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+renderer.setAnimationLoop(t=>{avatars.forEach((a,i)=>{a.body.position.y=Math.sin(t*.0015+i)*.022;a.body.rotation.z=Math.sin(t*.001+i)*.018});flight=flight.filter(f=>{const p=Math.min(1,(t-f.t)/500);f.o.position.set(f.x*(1-p),1.6+Math.sin(p*Math.PI)*.8,f.z*(1-p));f.o.rotation.y=p*5;if(p>=1){scene.remove(f.o);return false}return true});renderer.render(scene,camera)});

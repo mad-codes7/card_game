@@ -1,0 +1,20 @@
+import express from 'express';
+import {createServer} from 'node:http';
+import {randomBytes} from 'node:crypto';
+import {Server} from 'socket.io';
+import {start,act,view} from './game.mjs';
+const app=express(),server=createServer(app),io=new Server(server,{maxHttpBufferSize:16384}),rooms=new Map();
+app.use(express.static('public'));app.use('/three',express.static('node_modules/three/build'));app.get('/health',(_,res)=>res.json({ok:true}));
+const broadcast=r=>r.players.forEach(p=>{if(p.online)io.to(p.socket).emit('state',view(r,p.id))});
+io.on('connection',s=>{
+ let room,player;
+ const safe=fn=>(data={},ack=()=>{})=>{if(typeof ack!=='function')ack=()=>{};try{fn(data);ack({ok:true})}catch(e){ack({error:e.message})}};
+ const attach=(r,p)=>{room=r;player=p;p.socket=s.id;p.online=true;s.emit('identity',{code:r.code,id:p.id,token:p.token});broadcast(r)};
+ const make=name=>({id:randomBytes(8).toString('hex'),token:randomBytes(24).toString('hex'),name:String(name||'Guest').trim().slice(0,24)||'Guest',hand:[],online:true});
+ s.on('create',safe(d=>{if(room)throw Error('Already in room');let code;do{code=randomBytes(3).toString('hex').toUpperCase()}while(rooms.has(code));const p=make(d.name);const r={code,host:p.id,decks:Math.min(4,Math.max(1,Math.floor(Number(d.decks)||1))),capacity:Math.min(8,Math.max(2,Math.floor(Number(d.capacity)||8))),phase:'lobby',players:[p],seq:0};rooms.set(code,r);attach(r,p)}));
+ s.on('join',safe(d=>{if(room)throw Error('Already in room');const r=rooms.get(String(d.code).toUpperCase());if(!r)throw Error('Room not found');const old=r.players.find(p=>p.token===d.token);if(old){if(old.online)throw Error('Seat already connected');attach(r,old);return}if(r.phase!=='lobby'||r.players.length>=r.capacity)throw Error('Room unavailable');const p=make(d.name);r.players.push(p);attach(r,p)}));
+ s.on('start',safe(()=>{if(!room||player.id!==room.host||room.phase==='play')throw Error('Host only');if(room.players.some(p=>!p.online))throw Error('Wait for all players');room.reveal=null;start(room);broadcast(room)}));
+ s.on('act',safe(d=>{if(!room)throw Error('Join a room');if(room.players.some(p=>!p.online))throw Error('Waiting for reconnect');act(room,player.id,d.type,d.ids);broadcast(room)}));
+ s.on('disconnect',()=>{if(!room||player.socket!==s.id)return;player.online=false;const r=room;broadcast(r);setTimeout(()=>{if(r.players.every(p=>!p.online))rooms.delete(r.code)},600000).unref()});
+});
+server.listen(process.env.PORT||3000,'0.0.0.0');
